@@ -20,6 +20,7 @@ mock.module("./repo", () => ({
   loadRecurring: list,
   loadLoans: list,
   seedLoans: async () => {},
+  loadCachedFamily: async () => null,
 }));
 const { useApp, startLiveSync, stopLiveSync } = await import("./store");
 const { repo: mockedRepo } = await import("./repo");
