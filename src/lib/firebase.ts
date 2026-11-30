@@ -73,7 +73,28 @@ export async function getFirebaseAuth() {
   return { auth: mod.getAuth(app as never), mod };
 }
 
+let dbPromise: Promise<unknown> | null = null;
+
+/**
+ * Firestore with an on-device (IndexedDB) cache, so reopening the app shows
+ * the last synced data at once and the server only sends what changed.
+ * Falls back to the default memory cache where IndexedDB is unavailable.
+ */
 export async function getFirestoreDb() {
   const [app, mod] = await Promise.all([getApp(), import("firebase/firestore")]);
-  return { db: mod.getFirestore(app as never), mod };
+  if (!dbPromise) {
+    dbPromise = Promise.resolve().then(() => {
+      try {
+        return mod.initializeFirestore(app as never, {
+          localCache: mod.persistentLocalCache({
+            tabManager: mod.persistentMultipleTabManager(),
+          }),
+        });
+      } catch (error) {
+        console.warn("Offline cache unavailable; using memory cache", error);
+        return mod.getFirestore(app as never);
+      }
+    });
+  }
+  return { db: (await dbPromise) as ReturnType<typeof mod.getFirestore>, mod };
 }

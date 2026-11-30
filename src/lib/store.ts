@@ -3,6 +3,7 @@ import { getFirebaseAuth, isEmailAllowed, isFirebaseConfigured, sharedFamilyId }
 import {
   dedupeMasters,
   ensureMembership,
+  loadCachedFamily,
   loadBudgets,
   loadLoans,
   loadRecurring,
@@ -27,6 +28,7 @@ import type {
 } from "./types";
 import { occurrenceTransaction, type Occurrence } from "./recurring";
 import { normalizeDate } from "./format";
+import { isRole } from "./permissions";
 
 const emptyMasters = {
   expenseGroups: [],
@@ -68,7 +70,11 @@ interface AppState {
   signUpWithEmail: (name: string, email: string, password: string) => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
-  refresh: () => Promise<void>;
+  /**
+   * Reloads family data from the server. skipLive leaves transactions and
+   * budgets to live sync, which is already keeping them current.
+   */
+  refresh: (options?: { skipLive?: boolean }) => Promise<void>;
   saveMaster: (
     collection: MasterCollection,
     values: Partial<MasterItem>,
@@ -103,6 +109,41 @@ const byPeriodDesc = (a: Budget, b: Budget) => b.period.localeCompare(a.period);
 const byRuleName = (a: RecurringRule, b: RecurringRule) => a.name.localeCompare(b.name);
 
 let initialised = false;
+
+const roleKey = (uid: string) => `spendwise:role:${uid}`;
+function readCachedRole(uid: string): Role | null {
+  try {
+    const value = window.localStorage.getItem(roleKey(uid));
+    return isRole(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+function writeCachedRole(uid: string, role: Role) {
+  try {
+    window.localStorage.setItem(roleKey(uid), role);
+  } catch {
+    /* storage unavailable: next open just waits for the server */
+  }
+}
+
+const DEDUPE_EVERY_MS = 24 * 60 * 60 * 1000;
+const dedupeKey = (familyId: string) => `spendwise:${familyId}:dedupedAt`;
+function dedupeDue(familyId: string) {
+  try {
+    const last = Number(window.localStorage.getItem(dedupeKey(familyId)) ?? 0);
+    return Date.now() - last > DEDUPE_EVERY_MS;
+  } catch {
+    return true;
+  }
+}
+function markDeduped(familyId: string) {
+  try {
+    window.localStorage.setItem(dedupeKey(familyId), String(Date.now()));
+  } catch {
+    /* ignore */
+  }
+}
 
 /** Live listeners for the signed-in family; replaced on every sign-in. */
 let unsubscribers: Array<() => void> = [];
@@ -164,10 +205,39 @@ export const useApp = create<AppState>((set, get) => ({
 
     const boot = async (user: AppUser | null) => {
       set({ user });
-      if (user) {
+      if (!user) {
+        stopLiveSync();
+        set({
+          masters: emptyMasters,
+          transactions: [],
+          members: [],
+          budgets: [],
+          recurring: [],
+          loans: [],
+          ready: true,
+        });
+        return;
+      }
+      const familyId = user.familyId;
+      const sameFamily = () => get().user?.familyId === familyId;
+
+      // 1. Show what this device already has (no network), so the app opens
+      //    at once. Only server-confirmed rows are ever in this cache.
+      const cached = await loadCachedFamily(familyId).catch(() => null);
+      if (cached && sameFamily()) set({ ...cached, ready: true });
+
+      // 2. Live sync delivers transactions and budgets from the server; with
+      //    the device cache it only downloads what changed since last time.
+      void startLiveSync(familyId, set, get).catch((error) =>
+        console.error("Starting live sync failed", error),
+      );
+
+      // 3. Seed (new families) and fetch the smaller collections from the
+      //    server. Blocks the first screen only when nothing was cached.
+      const loadFromServer = async () => {
         try {
-          await seedFamilyMasters(user.familyId);
-          await seedLoans(user.familyId);
+          await seedFamilyMasters(familyId);
+          await seedLoans(familyId);
           set({ dataError: null });
         } catch (error) {
           console.error("Seeding master data failed", error);
@@ -179,30 +249,28 @@ export const useApp = create<AppState>((set, get) => ({
           });
         }
         try {
-          await get().refresh();
+          await get().refresh({ skipLive: Boolean(cached) });
         } catch (error) {
           console.error("Loading family data failed", error);
         }
         // Merging duplicate masters scans every collection, so it runs after
-        // the app is usable and reloads only if it actually changed something.
-        void startLiveSync(user.familyId, set, get).catch((error) =>
-          console.error("Starting live sync failed", error),
-        );
-        void dedupeMasters(user.familyId)
-          .then((changed) => (changed ? get().refresh() : undefined))
-          .catch((error) => console.error("Merging duplicate masters failed", error));
+        // the app is usable, at most once a day per device, and reloads only
+        // if it actually changed something.
+        if (dedupeDue(familyId)) {
+          void dedupeMasters(familyId)
+            .then((changed) => {
+              markDeduped(familyId);
+              return changed ? get().refresh({ skipLive: true }) : undefined;
+            })
+            .catch((error) => console.error("Merging duplicate masters failed", error));
+        }
+      };
+      if (cached) {
+        void loadFromServer();
       } else {
-        stopLiveSync();
-        set({
-          masters: emptyMasters,
-          transactions: [],
-          members: [],
-          budgets: [],
-          recurring: [],
-          loans: [],
-        });
+        await loadFromServer();
+        set({ ready: true });
       }
-      set({ ready: true });
     };
 
     if (!isFirebaseConfigured) {
@@ -225,14 +293,34 @@ export const useApp = create<AppState>((set, get) => ({
           const familyId = sharedFamilyId ?? fbUser.uid;
           // If the role cannot be read, fall back to the least surprising
           // safe default: can add entries, cannot delete or manage.
-          let role: Role = "member";
-          try {
-            role = await ensureMembership(fbUser.uid, familyId, {
+          const register = () =>
+            ensureMembership(fbUser.uid, familyId, {
               email: fbUser.email,
               displayName: fbUser.displayName ?? fbUser.email,
+            }).then((r) => {
+              writeCachedRole(fbUser.uid, r);
+              return r;
             });
-          } catch (error) {
-            console.error("Registering membership failed", error);
+          // The role from the last sign-in on this device lets the app open
+          // without waiting for three membership round trips; the server
+          // copy (which Firestore rules enforce anyway) replaces it when read.
+          const cachedRole = readCachedRole(fbUser.uid);
+          let role: Role = cachedRole ?? "member";
+          if (cachedRole) {
+            void register()
+              .then((r) => {
+                const current = get().user;
+                if (current?.uid === fbUser.uid && current.role !== r) {
+                  set({ user: { ...current, role: r } });
+                }
+              })
+              .catch((error) => console.error("Registering membership failed", error));
+          } else {
+            try {
+              role = await register();
+            } catch (error) {
+              console.error("Registering membership failed", error);
+            }
           }
           await boot({
             uid: fbUser.uid,
@@ -284,11 +372,21 @@ export const useApp = create<AppState>((set, get) => ({
     await mod.signOut(auth);
   },
 
-  refresh: async () => {
+  refresh: async (options) => {
     const user = get().user;
     if (!user) return;
     set({ loading: true });
     try {
+      if (options?.skipLive) {
+        const [masters, members, recurring, loans] = await Promise.all([
+          loadMasters(user.familyId),
+          loadMembers(user.familyId).catch(() => [] as Member[]),
+          loadRecurring(user.familyId).catch(() => [] as RecurringRule[]),
+          loadLoans(user.familyId).catch(() => [] as Loan[]),
+        ]);
+        if (get().user?.familyId === user.familyId) set({ masters, members, recurring, loans });
+        return;
+      }
       const [masters, transactions, members, budgets, recurring, loans] = await Promise.all([
         loadMasters(user.familyId),
         loadTransactions(user.familyId),

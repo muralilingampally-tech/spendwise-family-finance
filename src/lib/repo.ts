@@ -45,6 +45,11 @@ export interface Repo {
    * the server has not confirmed yet are never reported. Returns unsubscribe.
    * Only the Firestore repo implements it.
    */
+  /**
+   * Rows from this device's offline cache only (no network); [] when nothing
+   * is cached. Only the Firestore repo implements it.
+   */
+  listCached?(familyId: string, collection: string): Promise<Row[]>;
   subscribe?(
     familyId: string,
     collection: string,
@@ -124,6 +129,17 @@ const firestoreRepo: Repo = {
     const { db, mod } = await getFirestoreDb();
     await mod.setDoc(mod.doc(db, "families", familyId, collection, id), data);
   },
+  async listCached(familyId, collection) {
+    const { db, mod } = await getFirestoreDb();
+    try {
+      const snap = await mod.getDocsFromCache(mod.collection(db, "families", familyId, collection));
+      return snap.docs
+        .filter((d) => !d.metadata.hasPendingWrites)
+        .map((d) => ({ ...(d.data() as Record<string, unknown>), id: d.id }));
+    } catch {
+      return [];
+    }
+  },
   async subscribe(familyId, collection, onRows, onError) {
     const { db, mod } = await getFirestoreDb();
     return mod.onSnapshot(
@@ -169,6 +185,56 @@ export function normalizeTransactions(rows: Transaction[]) {
   return rows
     .map((t) => ({ ...t, date: normalizeDate(t.date) ?? t.date }))
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+
+export interface FamilyData {
+  masters: Record<MasterCollection, MasterItem[]>;
+  transactions: Transaction[];
+  members: Member[];
+  budgets: Budget[];
+  recurring: RecurringRule[];
+  loans: Loan[];
+}
+
+/**
+ * The family's data as last synced to this device, read without touching the
+ * network. Returns null when there is no usable cache (first sign-in on this
+ * device, or the local fallback repo), so the caller loads from the server.
+ */
+export async function loadCachedFamily(familyId: string): Promise<FamilyData | null> {
+  const listCached = repo.listCached;
+  if (!listCached) return null;
+  const read = (c: string) => listCached(familyId, c);
+  const [masterRows, transactions, members, budgets, recurring, loans] = await Promise.all([
+    Promise.all(MASTER_COLLECTIONS.map(read)),
+    read("transactions"),
+    read("members"),
+    read("budgets"),
+    read("recurring"),
+    read("loans"),
+  ]);
+  const masters = Object.fromEntries(
+    MASTER_COLLECTIONS.map((c, i) => [
+      c,
+      (masterRows[i] as unknown as MasterItem[]).sort((a, b) => a.name.localeCompare(b.name)),
+    ]),
+  ) as Record<MasterCollection, MasterItem[]>;
+  // Without cached masters the entry form cannot work, so treat it as no cache.
+  if (masters.expenseGroups.length === 0) return null;
+  return {
+    masters,
+    transactions: normalizeTransactions(transactions as unknown as Transaction[]),
+    members: (members as unknown as Member[]).sort((a, b) =>
+      (a.displayName ?? a.email ?? "").localeCompare(b.displayName ?? b.email ?? ""),
+    ),
+    budgets: (budgets as unknown as Budget[]).sort((a, b) => b.period.localeCompare(a.period)),
+    recurring: (recurring as unknown as RecurringRule[])
+      .map((r) => ({ ...r, skipped: r.skipped ?? [], endPeriod: r.endPeriod ?? null }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    loans: (loans as unknown as Loan[]).sort(
+      (a, b) => a.startDate.localeCompare(b.startDate) || a.name.localeCompare(b.name),
+    ),
+  };
 }
 
 const versionKey = (familyId: string) => `spendwise:${familyId}:seedVersion`;
