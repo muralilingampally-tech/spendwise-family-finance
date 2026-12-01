@@ -28,7 +28,14 @@ import type {
 } from "./types";
 import { occurrenceTransaction, type Occurrence } from "./recurring";
 import { normalizeDate } from "./format";
-import { isRole } from "./permissions";
+import { can, isRole } from "./permissions";
+import {
+  FEES_GROUP_NAME,
+  billErrors,
+  billLines,
+  billTransactions,
+  type BillInput,
+} from "./bill";
 
 const emptyMasters = {
   expenseGroups: [],
@@ -40,6 +47,9 @@ const emptyMasters = {
   investmentSubGroups: [],
   paymentSources: [],
 } as Record<MasterCollection, MasterItem[]>;
+
+/** A new document id, made on the device so a whole bill can go in one batch. */
+const newDocId = () => crypto.randomUUID().replace(/-/g, "");
 
 const LOCAL_USER_KEY = "spendwise:local-user";
 const now = () => new Date().toISOString();
@@ -86,6 +96,15 @@ interface AppState {
   deleteTransaction: (id: string) => Promise<void>;
   /** Puts a deleted transaction back under its original id (undo). */
   restoreTransaction: (transaction: Transaction) => Promise<void>;
+  /**
+   * Saves a split bill: one transaction per line, all in one batch. With
+   * billId it replaces that bill's lines (removed lines are deleted).
+   */
+  saveBill: (bill: BillInput, billId?: string) => Promise<void>;
+  /** Deletes every line of a bill at once; returns the lines for undo. */
+  deleteBill: (billId: string) => Promise<Transaction[]>;
+  /** Puts a deleted bill's lines back under their original ids (undo). */
+  restoreBill: (lines: Transaction[]) => Promise<void>;
   saveBudget: (values: BudgetInput) => Promise<void>;
   /** Saves several budgets; rows that saved are kept even if one fails. */
   saveBudgets: (values: BudgetInput[]) => Promise<void>;
@@ -519,6 +538,82 @@ export const useApp = create<AppState>((set, get) => ({
     await repo.set(user.familyId, "transactions", id, data);
     set((state) => ({
       transactions: [transaction, ...state.transactions.filter((t) => t.id !== id)].sort(
+        byDateDesc,
+      ),
+    }));
+  },
+
+  saveBill: async (input, billId) => {
+    const user = get().user;
+    if (!user) return;
+    const bill = { ...input, date: withCanonicalDate({ date: input.date }).date as string };
+    const errors = billErrors(bill);
+    if (errors.length) throw new Error(errors[0]);
+
+    let feesGroupId: string | null = null;
+    if (Math.round(bill.fees * 100) !== 0) {
+      const findFees = () =>
+        get().masters.expenseGroups.find(
+          (g) => g.name.trim().toLowerCase() === FEES_GROUP_NAME.toLowerCase(),
+        );
+      if (!findFees()) await get().saveMaster("expenseGroups", { name: FEES_GROUP_NAME });
+      feesGroupId = findFees()?.id ?? null;
+    }
+
+    const id = billId ?? newDocId();
+    const existing = billId ? billLines(get().transactions, billId) : [];
+    const at = now();
+    const rows = billTransactions(bill, id, feesGroupId, newDocId, at).map((row) => {
+      const before = existing.find((e) => e.id === row.id);
+      return before ? { ...row, createdAt: before.createdAt } : row;
+    });
+    const keep = new Set(rows.map((r) => r.id));
+    const removed = existing.filter((e) => !keep.has(e.id));
+    if (removed.length && !can(user.role, "delete")) {
+      throw new Error("Only an admin can remove lines from a saved bill.");
+    }
+
+    await repo.commit(user.familyId, [
+      ...rows.map(({ id: rowId, ...data }) => ({
+        kind: "set" as const,
+        collection: "transactions",
+        id: rowId,
+        data,
+      })),
+      ...removed.map((r) => ({ kind: "delete" as const, collection: "transactions", id: r.id })),
+    ]);
+    const replaced = new Set([...keep, ...removed.map((r) => r.id)]);
+    set((state) => ({
+      transactions: [...rows, ...state.transactions.filter((t) => !replaced.has(t.id))].sort(
+        byDateDesc,
+      ),
+    }));
+  },
+
+  deleteBill: async (billId) => {
+    const user = get().user;
+    if (!user) return [];
+    const lines = billLines(get().transactions, billId);
+    if (lines.length === 0) return [];
+    await repo.commit(
+      user.familyId,
+      lines.map((l) => ({ kind: "delete" as const, collection: "transactions", id: l.id })),
+    );
+    const ids = new Set(lines.map((l) => l.id));
+    set((state) => ({ transactions: state.transactions.filter((t) => !ids.has(t.id)) }));
+    return lines;
+  },
+
+  restoreBill: async (lines) => {
+    const user = get().user;
+    if (!user || lines.length === 0) return;
+    await repo.commit(
+      user.familyId,
+      lines.map(({ id, ...data }) => ({ kind: "set" as const, collection: "transactions", id, data })),
+    );
+    const ids = new Set(lines.map((l) => l.id));
+    set((state) => ({
+      transactions: [...lines, ...state.transactions.filter((t) => !ids.has(t.id))].sort(
         byDateDesc,
       ),
     }));

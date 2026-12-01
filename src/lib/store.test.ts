@@ -6,8 +6,9 @@ const create = mock(async (_family: string, _collection: string, data: Record<st
 const update = mock(async () => {});
 const remove = mock(async () => {});
 const set = mock(async () => {});
+const commit = mock(async (_family: string, _ops: Array<Record<string, unknown>>) => {});
 mock.module("./repo", () => ({
-  repo: { list, create, update, remove, set },
+  repo: { list, create, update, remove, set, commit },
   ensureMembership: async () => {},
   seedFamilyMasters: async () => {},
   dedupeMasters: async () => false,
@@ -33,6 +34,7 @@ const entry = {
 
 beforeEach(() => {
   list.mockClear(); create.mockClear(); update.mockClear(); remove.mockClear(); set.mockClear();
+  commit.mockClear();
   useApp.setState({
     user: { uid: "test-user", familyId: "test-family", displayName: "Tester", email: null, photoURL: null, role: "admin" },
     transactions: [],
@@ -219,5 +221,81 @@ describe("recurring posting", () => {
     await useApp.getState().skipRecurring("rent", "2026-10");
     expect(useApp.getState().recurring[0].skipped).toEqual(["2026-09", "2026-10"]);
     expect((update.mock.calls[0] as unknown[])[3]).toMatchObject({ skipped: ["2026-09", "2026-10"] });
+  });
+});
+
+describe("split bills", () => {
+  const bill = {
+    date: "01/12/2026", paymentSourceId: "card", total: 300, note: "Amazon",
+    items: [
+      { groupId: "food", subGroupId: null, includesId: null, necessity: null, amount: 200, remarks: "" },
+      { groupId: "home", subGroupId: null, includesId: null, necessity: null, amount: 110, remarks: "" },
+    ],
+    fees: -10, createdBy: "test-user", createdByName: "Tester",
+  };
+  const feesGroup = { id: "fees", name: "Fees & adjustments", parentId: null, active: true, createdAt: "", updatedAt: "" };
+
+  beforeEach(() => {
+    useApp.setState({
+      masters: { ...useApp.getState().masters, expenseGroups: [feesGroup] },
+    });
+  });
+
+  test("all lines are written in one batch and appear only after it commits", async () => {
+    await useApp.getState().saveBill(bill);
+    expect(commit).toHaveBeenCalledTimes(1);
+    const ops = commit.mock.calls[0][1];
+    expect(ops.map((o) => [o.kind, (o.data as { amount: number }).amount])).toEqual([
+      ["set", 200], ["set", 110], ["set", -10],
+    ]);
+    const saved = useApp.getState().transactions;
+    expect(saved).toHaveLength(3);
+    expect(new Set(saved.map((t) => t.billId)).size).toBe(1);
+    expect(saved.every((t) => t.date === "2026-12-01")).toBe(true);
+    expect(saved.find((t) => t.billRole === "fees")?.groupId).toBe("fees");
+  });
+
+  test("a failed batch leaves the list unchanged", async () => {
+    commit.mockImplementationOnce(async () => { throw new Error("offline"); });
+    await expect(useApp.getState().saveBill(bill)).rejects.toThrow("offline");
+    expect(useApp.getState().transactions).toEqual([]);
+  });
+
+  test("a bill that does not add up is refused before writing", async () => {
+    await expect(useApp.getState().saveBill({ ...bill, fees: 0 })).rejects.toThrow("left");
+    expect(commit).toHaveBeenCalledTimes(0);
+  });
+
+  test("editing replaces lines in place and deletes removed ones", async () => {
+    await useApp.getState().saveBill(bill);
+    const billId = useApp.getState().transactions[0].billId as string;
+    const lines = useApp.getState().transactions;
+    const first = lines.find((l) => l.amount === 200)!;
+    await useApp.getState().saveBill(
+      { ...bill, total: 200, fees: 0, items: [{ ...bill.items[0], id: first.id }] },
+      billId,
+    );
+    const ops = commit.mock.calls[1][1];
+    expect(ops.filter((o) => o.kind === "delete")).toHaveLength(2);
+    expect(useApp.getState().transactions.map((t) => t.id)).toEqual([first.id]);
+  });
+
+  test("a member cannot remove lines from a saved bill", async () => {
+    await useApp.getState().saveBill(bill);
+    const billId = useApp.getState().transactions[0].billId as string;
+    useApp.setState({ user: { ...useApp.getState().user!, role: "member" } });
+    await expect(
+      useApp.getState().saveBill({ ...bill, total: 310, fees: 0 }, billId),
+    ).rejects.toThrow("Only an admin");
+  });
+
+  test("deleting a bill removes every line; undo puts them back", async () => {
+    await useApp.getState().saveBill(bill);
+    const billId = useApp.getState().transactions[0].billId as string;
+    const removed = await useApp.getState().deleteBill(billId);
+    expect(removed).toHaveLength(3);
+    expect(useApp.getState().transactions).toEqual([]);
+    await useApp.getState().restoreBill(removed);
+    expect(useApp.getState().transactions).toHaveLength(3);
   });
 });

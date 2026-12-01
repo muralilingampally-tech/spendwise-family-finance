@@ -36,6 +36,8 @@ export type TransactionType = "income" | "expense" | "investment";
 /** Optional essential / discretionary tag (offered for Outside food). */
 export type Necessity = "essential" | "discretionary";
 
+export type BillRole = "item" | "fees";
+
 export interface Transaction {
   id: string;
   date: string; // yyyy-MM-dd
@@ -51,6 +53,14 @@ export interface Transaction {
   createdBy: string;
   /** Denormalised display name of the person the entry belongs to. */
   createdByName?: string | null;
+  /** Lines of one split bill share this id. Absent on single entries. */
+  billId?: string | null;
+  /** "item": a category line (amount > 0). "fees": fees, charges and cashback (may be negative). */
+  billRole?: BillRole | null;
+  /** The bill's total, repeated on each line so any line can show it. */
+  billTotal?: number | null;
+  /** Note for the whole bill; the line's own note stays in remarks. */
+  billNote?: string | null;
   createdAt: string;
   updatedAt: string;
 }

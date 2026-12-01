@@ -24,7 +24,13 @@
 - [x] Recurring entries (rent, EMIs, SIPs, salary) with idempotent monthly posting, skip, and 12-month catch-up.
 - [x] Loans managed in the app (moved once from the old hard-coded list).
 
+# Split bills
+- [x] Enter one bill (e.g. an Amazon order) once and split it into category lines; saves only when lines + fees equal the total, all lines in one batch.
+- [x] Signed fees line (fees +, cashback −) under "Fees & adjustments"; Firestore rules allow negatives only there (emulator-tested).
+- [x] Bill lines edit and delete together (with Undo); optional Bill ID / Bill note / Bill line columns in Excel.
+
 # Next
+- [ ] Deploy the updated `firestore.rules` so split bills with a fees line can be saved.
 - [ ] Deploy `firestore.rules` (`firebase deploy --only firestore:rules`).
 - [ ] Monthly net-worth trend chart.
 - [ ] Savings goals with progress.
