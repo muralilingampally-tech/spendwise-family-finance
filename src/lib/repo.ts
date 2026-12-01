@@ -27,6 +27,11 @@ export const MASTER_COLLECTIONS: MasterCollection[] = [
 
 type Row = Record<string, unknown> & { id: string };
 
+/** One write in an all-or-nothing commit. */
+export type WriteOp =
+  | { kind: "set"; collection: string; id: string; data: Record<string, unknown> }
+  | { kind: "delete"; collection: string; id: string };
+
 export interface Repo {
   list(familyId: string, collection: string): Promise<Row[]>;
   create(familyId: string, collection: string, data: Record<string, unknown>): Promise<Row>;
@@ -37,6 +42,8 @@ export interface Repo {
     data: Record<string, unknown>,
   ): Promise<void>;
   remove(familyId: string, collection: string, id: string): Promise<void>;
+  /** Applies every write or none of them (a Firestore batch). */
+  commit(familyId: string, ops: WriteOp[]): Promise<void>;
   /** Writes a document under a known id, replacing any existing one. */
   set(familyId: string, collection: string, id: string, data: Record<string, unknown>): Promise<void>;
   /**
@@ -102,6 +109,12 @@ const localRepo: Repo = {
     rows.push({ ...data, id } as Row);
     write(familyId, collection, rows);
   },
+  async commit(familyId, ops) {
+    for (const op of ops) {
+      if (op.kind === "set") await localRepo.set(familyId, op.collection, op.id, op.data);
+      else await localRepo.remove(familyId, op.collection, op.id);
+    }
+  },
 };
 
 /* -------------------------------- firestore -------------------------------- */
@@ -128,6 +141,16 @@ const firestoreRepo: Repo = {
   async set(familyId, collection, id, data) {
     const { db, mod } = await getFirestoreDb();
     await mod.setDoc(mod.doc(db, "families", familyId, collection, id), data);
+  },
+  async commit(familyId, ops) {
+    const { db, mod } = await getFirestoreDb();
+    const batch = mod.writeBatch(db);
+    for (const op of ops) {
+      const ref = mod.doc(db, "families", familyId, op.collection, op.id);
+      if (op.kind === "set") batch.set(ref, op.data);
+      else batch.delete(ref);
+    }
+    await batch.commit();
   },
   async listCached(familyId, collection) {
     const { db, mod } = await getFirestoreDb();

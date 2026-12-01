@@ -38,8 +38,23 @@ service cloud.firestore {
     function isAmount(v) { return v is number && v > 0 && v < 10000000000; }
     function isType(v) { return v in ['income', 'expense', 'investment']; }
 
+    // Split bills: lines share billId. Only a bill's fees line may be
+    // negative (cashback, discounts); it is never 0.
+    function isFeesLine(d) {
+      return d.get('billRole', null) == 'fees' && isId(d.get('billId', null))
+        && d.type == 'expense' && d.amount is number && d.amount != 0
+        && d.amount > -10000000000 && d.amount < 10000000000;
+    }
+    function validBillFields(d) {
+      return optId(d, 'billId')
+        && (!('billRole' in d) || d.billRole == null || d.billRole in ['item', 'fees'])
+        && (!('billTotal' in d) || d.billTotal == null || isAmount(d.billTotal))
+        && optText(d, 'billNote', 500);
+    }
+
     function validTransaction(d) {
-      return isDay(d.date) && isType(d.type) && isAmount(d.amount)
+      return isDay(d.date) && isType(d.type) && (isAmount(d.amount) || isFeesLine(d))
+        && validBillFields(d)
         && isId(d.groupId) && isId(d.paymentSourceId)
         && optId(d, 'subGroupId') && optId(d, 'includesId')
         && optText(d, 'remarks', 500)

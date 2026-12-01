@@ -122,6 +122,22 @@ describe("shape checks", () => {
     await assertFails(put("transactions", { ...txn, necessity: "luxury" }));
   });
 
+  test("split bills: only a bill's fees line may be negative, and never 0", async () => {
+    const line = { ...txn, billId: "bill1", billRole: "item", billTotal: 500, billNote: "Amazon" };
+    const fees = { ...line, groupId: "fees", billRole: "fees" };
+    await assertSucceeds(put("transactions", line));
+    await assertSucceeds(put("transactions", { ...fees, amount: -40 }));
+    await assertSucceeds(put("transactions", { ...fees, amount: 15 }));
+    await assertFails(put("transactions", { ...fees, amount: 0 }));
+    await assertFails(put("transactions", { ...line, amount: -40 }));
+    await assertFails(put("transactions", { ...txn, amount: -40 }));
+    await assertFails(put("transactions", { ...fees, billId: null, amount: -40 }));
+    await assertFails(put("transactions", { ...fees, type: "income", amount: -40 }));
+    await assertFails(put("transactions", { ...line, billRole: "tip" }));
+    await assertFails(put("transactions", { ...line, billTotal: 0 }));
+    await assertFails(put("transactions", { ...line, billNote: "x".repeat(501) }));
+  });
+
   test("budgets need a yyyy-MM period and a non-negative amount", async () => {
     const b = { period: "2026-11", type: "expense", groupId: "food", amount: 0 };
     await assertSucceeds(put("budgets", b));

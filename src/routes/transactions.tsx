@@ -3,7 +3,7 @@ import { useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
-import { Download, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { Download, Pencil, Plus, Receipt, Trash2, Upload } from "lucide-react";
 import { PageHeader } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,6 +24,8 @@ import { buildTransactionsWorkbook, downloadBlob, readWorkbookRows } from "@/lib
 import { findSavedDuplicates } from "@/lib/duplicates";
 import { can } from "@/lib/permissions";
 import { dueOccurrences } from "@/lib/recurring";
+import { BillForm } from "@/components/BillForm";
+import { billFromLines, billLines, type BillInput } from "@/lib/bill";
 
 /** The type and payment source of the last entry added on this device. */
 const LAST_ENTRY_KEY = "spendwise:last-entry";
@@ -153,6 +155,8 @@ function TransactionsPage() {
     bulkImportTransactions,
     deleteTransaction,
     restoreTransaction,
+    deleteBill,
+    restoreBill,
     recurring,
     user,
   } = useApp(
@@ -164,6 +168,8 @@ function TransactionsPage() {
       bulkImportTransactions: state.bulkImportTransactions,
       deleteTransaction: state.deleteTransaction,
       restoreTransaction: state.restoreTransaction,
+      deleteBill: state.deleteBill,
+      restoreBill: state.restoreBill,
       recurring: state.recurring,
       user: state.user,
     })),
@@ -171,6 +177,9 @@ function TransactionsPage() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [busy, setBusy] = useState(false);
+  const [billOpen, setBillOpen] = useState(false);
+  const [billEditing, setBillEditing] = useState<{ id: string; input: BillInput } | null>(null);
+  const [billDefaultSource, setBillDefaultSource] = useState("");
   const [importing, setImporting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -268,6 +277,7 @@ function TransactionsPage() {
         t.date,
         String(t.amount),
         t.remarks,
+        t.billNote ?? "",
         memberName(t),
         nameOf(t.groupId),
         nameOf(t.subGroupId),
@@ -322,7 +332,25 @@ function TransactionsPage() {
     setOpen(true);
   };
 
+  const openBill = () => {
+    const last = readLastEntry();
+    setBillDefaultSource(
+      masters.paymentSources.some((p) => p.id === last.paymentSourceId)
+        ? (last.paymentSourceId as string)
+        : "",
+    );
+    setBillEditing(null);
+    setBillOpen(true);
+  };
+
   const openEdit = (t: Transaction) => {
+    if (t.billId) {
+      // A bill line is always edited with the rest of its bill, so the
+      // lines keep adding up to the bill total.
+      setBillEditing({ id: t.billId, input: billFromLines(billLines(transactions, t.billId)) });
+      setBillOpen(true);
+      return;
+    }
     setEditing(t);
     form.reset({
       date: t.date,
@@ -381,7 +409,36 @@ function TransactionsPage() {
     [recurring, transactions],
   );
 
+  const removeBillWithUndo = async (billId: string) => {
+    const count = billLines(transactions, billId).length;
+    if (!window.confirm(`This entry is part of a bill. Delete the whole bill (${count} lines)?`)) {
+      return;
+    }
+    let removed: Transaction[];
+    try {
+      removed = await deleteBill(billId);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not delete bill");
+      return;
+    }
+    const total = removed[0]?.billTotal ?? removed.reduce((s, l) => s + Number(l.amount), 0);
+    toast.success(`Deleted bill of ${inr(Number(total))} (${removed.length} lines)`, {
+      duration: 8000,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          restoreBill(removed)
+            .then(() => toast.success("Bill restored"))
+            .catch((error) =>
+              toast.error(error instanceof Error ? error.message : "Could not restore bill"),
+            );
+        },
+      },
+    });
+  };
+
   const removeWithUndo = async (t: Transaction) => {
+    if (t.billId) return removeBillWithUndo(t.billId);
     try {
       await deleteTransaction(t.id);
     } catch (error) {
@@ -410,6 +467,7 @@ function TransactionsPage() {
       "# Payment sources: " + allPaymentSourceNames.join(" | "),
       "# Entry by: " + allMemberNames.join(" | "),
       "# Date: yyyy-mm-dd preferred; dd/mm/yyyy, dd-mm-yyyy and 31 Jul 2026 also work.",
+      "# Split bills: give every line of one bill the same Bill ID; Bill line is item or fees (only fees may be negative).",
       "",
     ];
     const header = [
@@ -510,6 +568,9 @@ function TransactionsPage() {
         Number(t.amount),
         t.remarks ?? "",
         memberName(t),
+        t.billId ?? "",
+        t.billNote ?? "",
+        t.billRole ?? "",
       ]);
     const blob = await buildTransactionsWorkbook(rows, excelLists());
     downloadBlob(blob, `spendwise-transactions-${todayISO()}.xlsx`);
@@ -545,6 +606,9 @@ function TransactionsPage() {
       const entryByIndex = header.findIndex((value) => value === "entryby");
       const includesIndex = header.findIndex((value) => value === "includes");
       const necessityIndex = header.findIndex((value) => value === "necessity" || value === "tag");
+      const billIdIndex = header.findIndex((value) => value === "billid");
+      const billNoteIndex = header.findIndex((value) => value === "billnote");
+      const billLineIndex = header.findIndex((value) => value === "billline");
 
       const groupLookup = new Map<string, string>();
       masters.expenseGroups.forEach((item) => {
@@ -596,6 +660,11 @@ function TransactionsPage() {
         const includesName = includesIndex >= 0 ? (record[includesIndex]?.trim() ?? "") : "";
         const necessityRaw =
           necessityIndex >= 0 ? (record[necessityIndex]?.trim().toLowerCase() ?? "") : "";
+        const billId = billIdIndex >= 0 ? (record[billIdIndex]?.trim() ?? "") : "";
+        const billNote = billNoteIndex >= 0 ? (record[billNoteIndex]?.trim() ?? "") : "";
+        const billLineRaw =
+          billLineIndex >= 0 ? (record[billLineIndex]?.trim().toLowerCase() ?? "") : "";
+        const billRole = billId ? (billLineRaw === "fees" ? "fees" : "item") : null;
 
         const date = normalizeDate(rawDate);
         if (!date) {
@@ -606,8 +675,15 @@ function TransactionsPage() {
         if (type !== "income" && type !== "expense" && type !== "investment") {
           throw new Error(`Row ${row}: type must be income, expense or investment.`);
         }
-        if (!Number.isFinite(amount) || amount <= 0) {
+        if (billRole === "fees") {
+          if (type !== "expense" || !Number.isFinite(amount) || amount === 0) {
+            throw new Error(`Row ${row}: a bill's fees line must be an expense and not 0.`);
+          }
+        } else if (!Number.isFinite(amount) || amount <= 0) {
           throw new Error(`Row ${row}: amount must be greater than zero.`);
+        }
+        if (billId && type !== "expense") {
+          throw new Error(`Row ${row}: split bills can only hold expenses.`);
         }
 
         const groupId = groupLookup.get(`${type}:${groupName.trim().toLowerCase()}`);
@@ -649,7 +725,25 @@ function TransactionsPage() {
           remarks,
           createdBy,
           createdByName: entryByName || user?.displayName || user?.email || "Unknown",
+          billId: billId || null,
+          billRole,
+          billNote: billNote.slice(0, 500) || null,
+          billTotal: null as number | null,
         } satisfies Partial<Transaction>;
+      });
+
+      // A bill's total is the sum of its lines in the file.
+      const billTotals = new Map<string, number>();
+      records.forEach((r) => {
+        if (r.billId) billTotals.set(r.billId, (billTotals.get(r.billId) ?? 0) + r.amount);
+      });
+      for (const [id, sum] of billTotals) {
+        if (Math.round(sum * 100) <= 0) {
+          throw new Error(`Bill "${id}": its lines must add up to more than 0.`);
+        }
+      }
+      records.forEach((r) => {
+        if (r.billId) r.billTotal = Math.round((billTotals.get(r.billId) ?? 0) * 100) / 100;
       });
 
       // Re-importing the same sheet is the most common way to double-count.
@@ -731,6 +825,11 @@ function TransactionsPage() {
               className="hidden"
               onChange={importCsv}
             />
+            {canWrite && (
+              <Button size="sm" variant="outline" onClick={openBill}>
+                <Receipt className="mr-1 h-4 w-4" /> Split bill
+              </Button>
+            )}
             {canWrite && (
               <Button size="sm" onClick={openNew}>
                 <Plus className="mr-1 h-4 w-4" /> New
@@ -852,7 +951,15 @@ function TransactionsPage() {
                 <td className="px-4 py-3">{nameOf(t.paymentSourceId)}</td>
                 <td className="whitespace-nowrap px-4 py-3">{memberName(t)}</td>
                 <td className="max-w-[16rem] truncate px-4 py-3 text-muted-foreground">
-                  {t.remarks}
+                  {t.billId && (
+                    <span
+                      className="mr-1.5 rounded bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary"
+                      title={`Part of a bill of ${inr(Number(t.billTotal ?? 0))}`}
+                    >
+                      Bill {inr(Number(t.billTotal ?? 0))}
+                    </span>
+                  )}
+                  {[t.billNote, t.remarks].filter(Boolean).join(" · ")}
                 </td>
                 <td
                   className={`num px-4 py-3 text-right font-medium ${
@@ -1046,6 +1153,18 @@ function TransactionsPage() {
           </form>
         </DialogContent>
       </Dialog>
+      <BillForm
+        open={billOpen}
+        onOpenChange={setBillOpen}
+        billId={billEditing?.id ?? null}
+        initial={billEditing?.input ?? null}
+        defaultPaymentSourceId={billDefaultSource}
+        memberOptions={memberOptions}
+        canDelete={canDelete}
+        onSaved={(source) => {
+          if (!billEditing) writeLastEntry("expense", source);
+        }}
+      />
     </>
   );
 }

@@ -10,6 +10,10 @@ export const SHEET_HEADER = [
   "Amount",
   "Remarks",
   "Entry by",
+  // Optional split-bill columns: leave blank for single entries.
+  "Bill ID",
+  "Bill note",
+  "Bill line",
 ];
 
 export interface ExcelLists {
@@ -73,7 +77,7 @@ export async function buildTransactionsWorkbook(
   const head = ws.getRow(1);
   head.font = { bold: true, color: { argb: "FFFFFFFF" } };
   head.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F6F5C" } };
-  [12, 12, 24, 24, 22, 14, 20, 12, 36, 16].forEach((w, i) => (ws.getColumn(i + 1).width = w));
+  [12, 12, 24, 24, 22, 14, 20, 12, 36, 16, 22, 28, 10].forEach((w, i) => (ws.getColumn(i + 1).width = w));
   rows.forEach((r) => ws.addRow(r));
   ws.getColumn(1).numFmt = "yyyy-mm-dd";
   ws.getColumn(8).numFmt = "#,##0.00";
