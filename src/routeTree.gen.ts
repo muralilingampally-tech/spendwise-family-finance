@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as BudgetRouteImport } from './routes/budget'
+import { Route as CardsRouteImport } from './routes/cards'
 import { Route as NetworthRouteImport } from './routes/networth'
 import { Route as RecurringRouteImport } from './routes/recurring'
 import { Route as ReportsRouteImport } from './routes/reports'
@@ -32,6 +33,11 @@ const AuthRoute = AuthRouteImport.update({
 const BudgetRoute = BudgetRouteImport.update({
   id: '/budget',
   path: '/budget',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CardsRoute = CardsRouteImport.update({
+  id: '/cards',
+  path: '/cards',
   getParentRoute: () => rootRouteImport,
 } as any)
 const NetworthRoute = NetworthRouteImport.update({
@@ -69,6 +75,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/budget': typeof BudgetRoute
+  '/cards': typeof CardsRoute
   '/networth': typeof NetworthRoute
   '/recurring': typeof RecurringRoute
   '/reports': typeof ReportsRoute
@@ -80,6 +87,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/budget': typeof BudgetRoute
+  '/cards': typeof CardsRoute
   '/networth': typeof NetworthRoute
   '/recurring': typeof RecurringRoute
   '/reports': typeof ReportsRoute
@@ -92,6 +100,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/budget': typeof BudgetRoute
+  '/cards': typeof CardsRoute
   '/networth': typeof NetworthRoute
   '/recurring': typeof RecurringRoute
   '/reports': typeof ReportsRoute
@@ -105,6 +114,7 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/budget'
+    | '/cards'
     | '/networth'
     | '/recurring'
     | '/reports'
@@ -116,6 +126,7 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/budget'
+    | '/cards'
     | '/networth'
     | '/recurring'
     | '/reports'
@@ -127,6 +138,7 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/budget'
+    | '/cards'
     | '/networth'
     | '/recurring'
     | '/reports'
@@ -139,6 +151,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthRoute: typeof AuthRoute
   BudgetRoute: typeof BudgetRoute
+  CardsRoute: typeof CardsRoute
   NetworthRoute: typeof NetworthRoute
   RecurringRoute: typeof RecurringRoute
   ReportsRoute: typeof ReportsRoute
@@ -168,6 +181,13 @@ declare module '@tanstack/react-router' {
       path: '/budget'
       fullPath: '/budget'
       preLoaderRoute: typeof BudgetRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cards': {
+      id: '/cards'
+      path: '/cards'
+      fullPath: '/cards'
+      preLoaderRoute: typeof CardsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/networth': {
@@ -219,6 +239,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthRoute: AuthRoute,
   BudgetRoute: BudgetRoute,
+  CardsRoute: CardsRoute,
   NetworthRoute: NetworthRoute,
   RecurringRoute: RecurringRoute,
   ReportsRoute: ReportsRoute,

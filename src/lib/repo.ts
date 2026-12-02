@@ -13,6 +13,7 @@ import type {
 } from "./types";
 import { LEGACY_LOANS } from "./loans";
 import { isRole } from "./permissions";
+import { CARD_DEFAULTS } from "./statements";
 
 export const MASTER_COLLECTIONS: MasterCollection[] = [
   "expenseGroups",
@@ -488,6 +489,47 @@ export async function seedLoans(familyId: string) {
     const { db, mod } = await getFirestoreDb();
     await mod.setDoc(
       mod.doc(db, "families", familyId, "meta", "loans"),
+      { seeded: true, updatedAt: now() },
+      { merge: true },
+    );
+  }
+}
+
+const cardsSeededKey = (familyId: string) => `spendwise:${familyId}:cardStatementsSeeded`;
+
+/**
+ * One-time fill of statement day, due days and owner on the family's credit
+ * cards (matched by name). Never overwrites a card that already has a
+ * statement day, and a flag stops it running again, so later edits in
+ * Masters stick.
+ */
+export async function seedCardStatements(familyId: string) {
+  if (!isFirebaseConfigured) {
+    if (window.localStorage.getItem(cardsSeededKey(familyId))) return;
+  } else {
+    const { db, mod } = await getFirestoreDb();
+    const snap = await mod.getDoc(mod.doc(db, "families", familyId, "meta", "cards"));
+    if ((snap.data() as { seeded?: boolean } | undefined)?.seeded) return;
+  }
+  const sources = (await repo.list(familyId, "paymentSources")) as unknown as MasterItem[];
+  for (const card of CARD_DEFAULTS) {
+    const match = sources.find(
+      (s) => s.name.trim().toLowerCase() === card.name.toLowerCase() && !s.statementDay,
+    );
+    if (!match) continue;
+    await repo.update(familyId, "paymentSources", match.id, {
+      statementDay: card.statementDay,
+      dueDays: card.dueDays,
+      ownerEmail: card.ownerEmail,
+      updatedAt: now(),
+    });
+  }
+  if (!isFirebaseConfigured) {
+    window.localStorage.setItem(cardsSeededKey(familyId), "1");
+  } else {
+    const { db, mod } = await getFirestoreDb();
+    await mod.setDoc(
+      mod.doc(db, "families", familyId, "meta", "cards"),
       { seeded: true, updatedAt: now() },
       { merge: true },
     );

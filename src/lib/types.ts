@@ -26,6 +26,12 @@ export interface MasterItem {
   parentId?: string | null;
   /** For payment sources: Cash / Bank / Credit Card / Wallet / UPI */
   kind?: string | null;
+  /** Credit cards: day of the month the statement is generated (1-31). */
+  statementDay?: number | null;
+  /** Credit cards: payment is due this many days after the statement date. */
+  dueDays?: number | null;
+  /** Credit cards: email of the family member the card belongs to. */
+  ownerEmail?: string | null;
   active: boolean;
   createdAt: string;
   updatedAt: string;
