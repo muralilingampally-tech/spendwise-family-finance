@@ -12,6 +12,7 @@ import {
   Scale,
   Repeat,
   X,
+  CreditCard,
 } from "lucide-react";
 import {
   createContext,
@@ -35,6 +36,7 @@ const NAV = [
   { to: "/budget", label: "Budget", icon: Target },
   { to: "/recurring", label: "Recurring", icon: Repeat },
   { to: "/networth", label: "Net Worth", icon: Scale },
+  { to: "/cards", label: "Card statements", icon: CreditCard },
   { to: "/masters/expense-groups", label: "Masters", icon: Layers, match: "/masters" },
   { to: "/settings", label: "Settings", icon: Settings },
 ] as const;

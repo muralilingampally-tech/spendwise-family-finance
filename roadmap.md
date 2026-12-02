@@ -29,6 +29,10 @@
 - [x] Signed fees line (fees +, cashback −) under "Fees & adjustments"; Firestore rules allow negatives only there (emulator-tested).
 - [x] Bill lines edit and delete together (with Undo); optional Bill ID / Bill note / Bill line columns in Excel.
 
+# Card statements
+- [x] Statement day, due days and owner on each credit card (Masters → Payment sources), filled once for the 5 family cards.
+- [x] Card statements page: last statement total and due date, running cycle, older cycles; total → categories → entries.
+
 # Next
 - [ ] Deploy the updated `firestore.rules` so split bills with a fees line can be saved.
 - [ ] Deploy `firestore.rules` (`firebase deploy --only firestore:rules`).

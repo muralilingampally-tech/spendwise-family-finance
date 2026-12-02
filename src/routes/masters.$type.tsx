@@ -46,9 +46,10 @@ const selectClass =
 function MastersPage() {
   const { type } = useParams({ from: "/masters/$type" });
   const collection = MASTER_SLUGS[type] ?? "expenseGroups";
-  const { masters, saveMaster, deleteMaster, user, transactions, budgets } = useApp(
+  const { masters, saveMaster, deleteMaster, user, transactions, budgets, members } = useApp(
     useShallow((state) => ({
       masters: state.masters,
+      members: state.members,
       saveMaster: state.saveMaster,
       deleteMaster: state.deleteMaster,
       user: state.user,
@@ -63,6 +64,10 @@ function MastersPage() {
   const [parentId, setParentId] = useState("");
   const [kind, setKind] = useState<string>(PAYMENT_SOURCE_KINDS[0]);
   const [search, setSearch] = useState("");
+  const [statementDay, setStatementDay] = useState("");
+  const [dueDays, setDueDays] = useState("");
+  const [ownerEmail, setOwnerEmail] = useState("");
+  const isCard = kind === "Credit Card";
 
   const isSub =
     collection === "expenseSubGroups" ||
@@ -114,6 +119,9 @@ function MastersPage() {
     setName("");
     setParentId(parents[0]?.id ?? "");
     setKind(PAYMENT_SOURCE_KINDS[0]);
+    setStatementDay("");
+    setDueDays("");
+    setOwnerEmail("");
     setOpen(true);
   };
 
@@ -122,6 +130,9 @@ function MastersPage() {
     setName(item.name);
     setParentId(item.parentId ?? "");
     setKind(item.kind ?? PAYMENT_SOURCE_KINDS[0]);
+    setStatementDay(item.statementDay ? String(item.statementDay) : "");
+    setDueDays(item.dueDays != null ? String(item.dueDays) : "");
+    setOwnerEmail(item.ownerEmail ?? "");
     setOpen(true);
   };
 
@@ -130,6 +141,14 @@ function MastersPage() {
     const trimmed = name.trim();
     if (!trimmed) return toast.error("Name is required");
     if (isSub && !parentId) return toast.error("Parent group is required");
+    const day = statementDay.trim() ? Number(statementDay) : null;
+    const due = dueDays.trim() ? Number(dueDays) : null;
+    if (isSource && isCard) {
+      if (day != null && !(Number.isInteger(day) && day >= 1 && day <= 31))
+        return toast.error("Statement day must be a whole number from 1 to 31");
+      if (due != null && !(Number.isInteger(due) && due >= 0 && due <= 60))
+        return toast.error("Due days must be a whole number from 0 to 60");
+    }
     try {
       await saveMaster(
         collection,
@@ -137,6 +156,13 @@ function MastersPage() {
           name: trimmed.slice(0, 60),
           parentId: isSub ? parentId : null,
           kind: isSource ? kind : null,
+          ...(isSource
+            ? {
+                statementDay: isCard ? day : null,
+                dueDays: isCard ? due : null,
+                ownerEmail: isCard ? ownerEmail || null : null,
+              }
+            : {}),
         },
         editing?.id,
       );
@@ -203,7 +229,15 @@ function MastersPage() {
                   <td className="px-4 py-3 text-muted-foreground">{parentName(item.parentId)}</td>
                 )}
                 {isSource && (
-                  <td className="px-4 py-3 text-muted-foreground">{item.kind ?? "—"}</td>
+                  <td className="px-4 py-3 text-muted-foreground">
+                    {item.kind ?? "—"}
+                    {item.statementDay ? (
+                      <span className="block text-xs">
+                        Statement day {item.statementDay}
+                        {item.dueDays != null ? ` · due +${item.dueDays} days` : ""}
+                      </span>
+                    ) : null}
+                  </td>
                 )}
                 <td className="px-4 py-3">
                   <div className="flex justify-end gap-1">
@@ -294,6 +328,57 @@ function MastersPage() {
                   ))}
                 </select>
               </div>
+            )}
+            {isSource && isCard && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="master-statement">Statement day</Label>
+                    <Input
+                      id="master-statement"
+                      type="number"
+                      min={1}
+                      max={31}
+                      placeholder="e.g. 20"
+                      value={statementDay}
+                      onChange={(e) => setStatementDay(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="master-due">Due after (days)</Label>
+                    <Input
+                      id="master-due"
+                      type="number"
+                      min={0}
+                      max={60}
+                      placeholder="e.g. 18"
+                      value={dueDays}
+                      onChange={(e) => setDueDays(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="master-owner">Card owner</Label>
+                  <select
+                    id="master-owner"
+                    className={selectClass}
+                    value={ownerEmail}
+                    onChange={(e) => setOwnerEmail(e.target.value)}
+                  >
+                    <option value="">Not set</option>
+                    {members
+                      .filter((m) => m.email)
+                      .map((m) => (
+                        <option key={m.id} value={m.email as string}>
+                          {m.displayName || m.email}
+                        </option>
+                      ))}
+                    {ownerEmail && !members.some((m) => m.email === ownerEmail) && (
+                      <option value={ownerEmail}>{ownerEmail}</option>
+                    )}
+                  </select>
+                </div>
+              </>
             )}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setOpen(false)}>
