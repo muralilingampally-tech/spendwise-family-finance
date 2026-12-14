@@ -33,6 +33,9 @@
 - [x] Statement day, due days and owner on each credit card (Masters → Payment sources), filled once for the 5 family cards.
 - [x] Card statements page: last statement total and due date, running cycle, older cycles; total → categories → entries.
 
+# Loans
+- [x] Ramesh Fraud Loan (₹2,10,000 · 24% p.a. · 36 EMIs of ₹8,239 from 12 Sep 2025) added once to Net Worth; payments under "Ramesh fraud loan" split into interest and principal.
+
 # Next
 - [ ] Deploy the updated `firestore.rules` so split bills with a fees line can be saved.
 - [ ] Deploy `firestore.rules` (`firebase deploy --only firestore:rules`).

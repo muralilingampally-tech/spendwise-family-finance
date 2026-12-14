@@ -9,6 +9,7 @@ import {
   loadRecurring,
   seedLoans,
   seedCardStatements,
+  seedExtraLoans,
   loadMasters,
   loadMembers,
   loadTransactions,
@@ -258,6 +259,9 @@ export const useApp = create<AppState>((set, get) => ({
         try {
           await seedFamilyMasters(familyId);
           await seedLoans(familyId);
+          await seedExtraLoans(familyId).catch((error) =>
+            console.error("Adding new loans failed", error),
+          );
           await seedCardStatements(familyId).catch((error) =>
             console.error("Setting card statement days failed", error),
           );

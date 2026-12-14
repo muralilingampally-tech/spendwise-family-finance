@@ -11,7 +11,7 @@ import type {
   Role,
   Transaction,
 } from "./types";
-import { LEGACY_LOANS } from "./loans";
+import { EXTRA_LOANS, LEGACY_LOANS } from "./loans";
 import { isRole } from "./permissions";
 import { CARD_DEFAULTS } from "./statements";
 
@@ -533,5 +533,38 @@ export async function seedCardStatements(familyId: string) {
       { seeded: true, updatedAt: now() },
       { merge: true },
     );
+  }
+}
+
+const extraLoanKey = (familyId: string, id: string) => `spendwise:${familyId}:loanAdded:${id}`;
+
+/**
+ * Adds each loan in EXTRA_LOANS once, under its fixed id. A flag per loan
+ * (meta/loan-<id>) stops it coming back if the family later deletes it, and
+ * an existing loan with that id is never overwritten.
+ */
+export async function seedExtraLoans(familyId: string) {
+  for (const { id, ...loan } of EXTRA_LOANS) {
+    if (!isFirebaseConfigured) {
+      if (window.localStorage.getItem(extraLoanKey(familyId, id))) continue;
+    } else {
+      const { db, mod } = await getFirestoreDb();
+      const snap = await mod.getDoc(mod.doc(db, "families", familyId, "meta", `loan-${id}`));
+      if ((snap.data() as { added?: boolean } | undefined)?.added) continue;
+    }
+    const existing = await repo.list(familyId, "loans");
+    if (!existing.some((l) => l.id === id)) {
+      await repo.set(familyId, "loans", id, { ...loan, createdAt: now(), updatedAt: now() });
+    }
+    if (!isFirebaseConfigured) {
+      window.localStorage.setItem(extraLoanKey(familyId, id), "1");
+    } else {
+      const { db, mod } = await getFirestoreDb();
+      await mod.setDoc(
+        mod.doc(db, "families", familyId, "meta", `loan-${id}`),
+        { added: true, updatedAt: now() },
+        { merge: true },
+      );
+    }
   }
 }

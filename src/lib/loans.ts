@@ -31,6 +31,24 @@ export const LEGACY_LOANS: Loan[] = [
   },
 ];
 
+/**
+ * Loans added after the move into the app. Each is written once under its
+ * fixed id (see seedExtraLoans); after that it is edited or removed in Net
+ * Worth like any other loan, and a removed one does not come back.
+ */
+export const EXTRA_LOANS: Loan[] = [
+  {
+    id: "ramesh-fraud-loan",
+    name: "Ramesh Fraud Loan",
+    subGroupName: "Ramesh fraud loan",
+    principal: 210000,
+    annualRate: 0.24,
+    startDate: "2025-09-12",
+    method: "emi",
+    note: "Taken 12 Sep 2025 · 36 EMIs of ₹8,239 · 24% p.a.",
+  },
+];
+
 const DAY = 86400000;
 const days = (a: string, b: string) =>
   Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / DAY));
@@ -51,20 +69,30 @@ export function loanPayments(
   groups: MasterItem[],
   subGroups: MasterItem[],
 ) {
-  const groupIds = new Set(
-    groups.filter((g) => g.name.trim().toLowerCase() === "loans").map((g) => g.id),
-  );
-  const subIds = new Set(
+  const norm = (n: string) => n.trim().replace(/\s+/g, " ").toLowerCase();
+  const target = norm(loan.subGroupName);
+  const groupIds = new Set(groups.filter((g) => norm(g.name) === "loans").map((g) => g.id));
+  // Normally a sub group of "Loans". If the family keeps the payments under
+  // a sub group of another group, or a group of its own, with the same name,
+  // those count instead.
+  let subIds = new Set(
     subGroups
-      .filter(
-        (s) =>
-          groupIds.has(s.parentId ?? "") &&
-          s.name.trim().toLowerCase() === loan.subGroupName.toLowerCase(),
-      )
+      .filter((s) => groupIds.has(s.parentId ?? "") && norm(s.name) === target)
       .map((s) => s.id),
   );
+  let ownGroupIds = new Set<string>();
+  if (subIds.size === 0) {
+    subIds = new Set(subGroups.filter((s) => norm(s.name) === target).map((s) => s.id));
+  }
+  if (subIds.size === 0) {
+    ownGroupIds = new Set(groups.filter((g) => norm(g.name) === target).map((g) => g.id));
+  }
   return txns
-    .filter((t) => t.type === "expense" && t.subGroupId && subIds.has(t.subGroupId))
+    .filter(
+      (t) =>
+        t.type === "expense" &&
+        ((t.subGroupId && subIds.has(t.subGroupId)) || ownGroupIds.has(t.groupId)),
+    )
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
