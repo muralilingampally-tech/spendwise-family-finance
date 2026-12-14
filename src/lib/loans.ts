@@ -41,11 +41,11 @@ export const EXTRA_LOANS: Loan[] = [
     id: "ramesh-fraud-loan",
     name: "Ramesh Fraud Loan",
     subGroupName: "Ramesh fraud loan",
-    principal: 210000,
+    principal: 144222,
     annualRate: 0.24,
-    startDate: "2025-09-12",
+    startDate: "2026-11-30",
     method: "emi",
-    note: "Taken 12 Sep 2025 · 36 EMIs of ₹8,239 · 24% p.a.",
+    note: "Taken 12 Sep 2025 (₹2,10,000) · EMI ₹8,239 · 24% p.a. · balance ₹1,44,222 on 30 Nov 2026",
   },
 ];
 
@@ -96,7 +96,8 @@ export function loanPayments(
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/** Outstanding as on `asOf`. Payments go to interest first, then principal.
+/** Outstanding as on `asOf`, starting from `principal` on `startDate`.
+ * Payments go to interest first, then principal.
  * EMI loans charge monthly interest (rate/12) per payment; daily loans accrue
  * interest on the daily closing balance (rate/365). */
 export function loanStatus(loan: LoanDef, payments: Transaction[], asOf: string): LoanStatus {
@@ -105,7 +106,9 @@ export function loanStatus(loan: LoanDef, payments: Transaction[], asOf: string)
   let principalPaid = 0;
   let interestPaid = 0;
   let last = loan.startDate;
-  const used = payments.filter((p) => p.date <= asOf);
+  // The balance on startDate already reflects every payment up to and
+  // including that day, so only later payments reduce it.
+  const used = payments.filter((p) => p.date > loan.startDate && p.date <= asOf);
   for (const p of used) {
     const amt = Number(p.amount) || 0;
     let interest: number;
