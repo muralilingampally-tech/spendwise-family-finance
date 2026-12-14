@@ -99,3 +99,23 @@ export function normalizeDate(input: unknown): string | null {
   const parsed = new Date(raw);
   return Number.isNaN(parsed.getTime()) ? null : toLocalISODate(parsed);
 }
+export type QuickRange = "thisWeek" | "lastWeek" | "thisMonth";
+
+/**
+ * From/to dates (yyyy-MM-dd, inclusive) for a quick filter. Weeks run
+ * Monday to Sunday; months run from the 1st to the last day.
+ */
+export function quickRange(range: QuickRange, today: Date = new Date()) {
+  const y = today.getFullYear();
+  const m = today.getMonth();
+  const d = today.getDate();
+  if (range === "thisMonth") {
+    return { from: toLocalISODate(new Date(y, m, 1)), to: toLocalISODate(new Date(y, m + 1, 0)) };
+  }
+  const sinceMonday = (today.getDay() + 6) % 7; // Monday 0 … Sunday 6
+  const monday = d - sinceMonday - (range === "lastWeek" ? 7 : 0);
+  return {
+    from: toLocalISODate(new Date(y, m, monday)),
+    to: toLocalISODate(new Date(y, m, monday + 6)),
+  };
+}
