@@ -17,7 +17,14 @@ import {
 } from "@/components/ui/dialog";
 import { useApp } from "@/lib/store";
 import { signedInvestment } from "@/lib/investment";
-import { inr, normalizeDate, shortDate, todayISO } from "@/lib/format";
+import {
+  inr,
+  normalizeDate,
+  quickRange,
+  shortDate,
+  todayISO,
+  type QuickRange,
+} from "@/lib/format";
 import { NECESSITY_GROUPS } from "@/lib/seed";
 import type { Necessity, Transaction, TransactionType } from "@/lib/types";
 import { buildTransactionsWorkbook, downloadBlob, readWorkbookRows } from "@/lib/excel";
@@ -88,6 +95,13 @@ const emptyValues: FormValues = {
   remarks: "",
   createdBy: "",
 };
+
+const QUICK_RANGES: { key: QuickRange | null; label: string }[] = [
+  { key: "thisWeek", label: "This week" },
+  { key: "lastWeek", label: "Last week" },
+  { key: "thisMonth", label: "This month" },
+  { key: null, label: "All dates" },
+];
 
 const selectClass =
   "h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -911,6 +925,27 @@ function TransactionsPage() {
           <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
           <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
         </div>
+      </div>
+
+      <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Quick date range">
+        {QUICK_RANGES.map(({ key, label }) => {
+          const r = key ? quickRange(key) : { from: "", to: "" };
+          const active = from === r.from && to === r.to;
+          return (
+            <Button
+              key={label}
+              size="sm"
+              variant={active ? "default" : "outline"}
+              aria-pressed={active}
+              onClick={() => {
+                setFrom(r.from);
+                setTo(r.to);
+              }}
+            >
+              {label}
+            </Button>
+          );
+        })}
       </div>
 
       <div className="mt-4 flex flex-wrap gap-4 text-sm text-muted-foreground">
