@@ -34,7 +34,8 @@
 - [x] Card statements page: last statement total and due date, running cycle, older cycles; total → categories → entries.
 
 # Loans
-- [x] Ramesh Fraud Loan (₹2,10,000 · 24% p.a. · 36 EMIs of ₹8,239 from 12 Sep 2025) added once to Net Worth; payments under "Ramesh fraud loan" split into interest and principal.
+- [x] Ramesh Fraud Loan: balance ₹1,44,222 on 30 Nov 2026 (24% p.a., EMI ₹8,239); payments after that date split into interest and principal.
+- [x] A loan's "Balance as on" date is a true baseline: payments on or before it are not counted again.
 
 # Next
 - [ ] Deploy the updated `firestore.rules` so split bills with a fees line can be saved.

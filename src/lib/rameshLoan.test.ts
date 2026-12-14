@@ -21,37 +21,44 @@ const pay = (date: string, over: Partial<Transaction> = {}) =>
     updatedAt: "",
     ...over,
   }) as Transaction;
-const emiDates = (n: number) =>
-  Array.from({ length: n }, (_, i) => {
-    const d = new Date(Date.UTC(2025, 9 + i, 12));
-    return d.toISOString().slice(0, 10);
-  });
 
-describe("Ramesh fraud loan (₹2,10,000 at 24%, EMI ₹8,239)", () => {
-  test("first EMI: ₹4,200 interest (2% a month), ₹4,039 principal", () => {
-    const s = loanStatus(loan, [pay("2025-10-12")], "2025-10-31");
-    expect(s.interestPaid).toBeCloseTo(4200, 2);
-    expect(s.principalPaid).toBeCloseTo(4039, 2);
-    expect(s.outstanding).toBeCloseTo(205961, 2);
-  });
-
-  test("36 EMIs clear the loan; interest is the schedule's total", () => {
+describe("Ramesh fraud loan (₹1,44,222 on 30 Nov 2026, 24%, EMI ₹8,239)", () => {
+  test("payments on or before the balance date are already in the balance", () => {
     const s = loanStatus(
       loan,
-      emiDates(36).map((d) => pay(d)),
+      [pay("2026-10-12"), pay("2026-11-12"), pay("2026-11-30")],
+      "2026-12-01",
+    );
+    expect(s.paid).toBe(0);
+    expect(s.outstanding).toBe(144222);
+  });
+
+  test("next EMI: 2% interest on ₹1,44,222, the rest reduces principal", () => {
+    const s = loanStatus(loan, [pay("2026-11-12"), pay("2026-12-12")], "2026-12-31");
+    expect(s.paid).toBe(8239);
+    expect(s.interestPaid).toBeCloseTo(2884.44, 2);
+    expect(s.principalPaid).toBeCloseTo(5354.56, 2);
+    expect(s.outstanding).toBeCloseTo(138867.44, 2);
+  });
+
+  test("the remaining EMIs clear the loan", () => {
+    const dates = Array.from({ length: 22 }, (_, i) =>
+      new Date(Date.UTC(2026, 11 + i, 12)).toISOString().slice(0, 10),
+    );
+    const s = loanStatus(
+      loan,
+      dates.map((d) => pay(d)),
       "2029-01-01",
     );
     expect(s.outstanding).toBeCloseTo(0, 2);
-    expect(s.principalPaid).toBeCloseTo(210000, 2);
-    // 36 × 8,239 = 2,96,604, less the ₹5.25 the last EMI overpays.
-    expect(s.interestPaid).toBeCloseTo(296604 - 210000 - 5.25, 0);
+    expect(s.principalPaid).toBeCloseTo(144222, 2);
   });
 
   test("payments are found under Loans › Ramesh fraud loan, ignoring case and spaces", () => {
     const groups = [m("loans", "Loans"), m("food", "Food")];
     const subs = [m("ramesh", "Ramesh  Fraud loan ", "loans"), m("other", "Gold Loan", "loans")];
-    const txns = [pay("2025-10-12"), pay("2025-11-12", { subGroupId: "other" })];
-    expect(loanPayments(loan, txns, groups, subs).map((t) => t.id)).toEqual(["2025-10-12"]);
+    const txns = [pay("2026-12-12"), pay("2027-01-12", { subGroupId: "other" })];
+    expect(loanPayments(loan, txns, groups, subs).map((t) => t.id)).toEqual(["2026-12-12"]);
   });
 
   test("…or under a sub group of another group, or a group of that name", () => {
